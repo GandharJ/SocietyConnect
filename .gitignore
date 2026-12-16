@@ -1,0 +1,15 @@
+bin/
+obj/
+data.json
+data.json.tmp
+build/
+.dart_tool/
+
+.vs/
+*.user
+bin/
+obj/
+data.json
+data.json.tmp
+build/
+.dart_tool/

@@ -1,0 +1,74 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+class ApiException implements Exception {
+  ApiException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// All calls to the backend go through this class.
+class Api {
+  Api(this.baseUrl);
+
+  final String baseUrl;
+  String? _token;
+
+  Future<dynamic> _send(String method, String path, [Object? body]) async {
+    final request = http.Request(method, Uri.parse('$baseUrl$path'));
+    request.headers['Content-Type'] = 'application/json';
+    if (_token != null) request.headers['Authorization'] = 'Bearer $_token';
+    if (body != null) request.body = jsonEncode(body);
+
+    final http.Response response;
+    try {
+      final streamed = await request.send().timeout(const Duration(seconds: 10));
+      response = await http.Response.fromStream(streamed);
+    } catch (_) {
+      throw ApiException('Cannot reach the server at $baseUrl');
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return response.body.isEmpty ? null : jsonDecode(response.body);
+    }
+    if (response.statusCode == 401) {
+      throw ApiException(_token == null
+          ? 'Wrong phone number or password'
+          : 'Session expired. Please log in again.');
+    }
+    if (response.statusCode == 429) {
+      throw ApiException('Too many attempts. Wait a minute.');
+    }
+    String message = 'Request failed (${response.statusCode})';
+    try {
+      message = jsonDecode(response.body)['error'] ?? message;
+    } catch (_) {}
+    throw ApiException(message);
+  }
+
+  /// Logs in and returns the user's name and role.
+  Future<Map<String, dynamic>> login(String phone, String password) async {
+    _token = null;
+    final result = await _send(
+        'POST', '/auth/login', {'phone': phone, 'password': password});
+    _token = result['accessToken'];
+    return await _send('GET', '/me');
+  }
+
+  Future<List<dynamic>> visitors() async => await _send('GET', '/visitors');
+
+  Future<List<dynamic>> flats() async => await _send('GET', '/flats');
+
+  Future<void> addVisitor(
+          int flatId, String name, String phone, String purpose) =>
+      _send('POST', '/visitors',
+          {'flatId': flatId, 'name': name, 'phone': phone, 'purpose': purpose});
+
+  /// action is approve, reject, checkin or checkout.
+  Future<void> act(int visitorId, String action) =>
+      _send('POST', '/visitors/$visitorId/$action');
+}
