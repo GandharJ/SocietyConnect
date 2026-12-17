@@ -1,0 +1,55 @@
+using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+
+namespace SocietyConnect.Api;
+
+public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
+{
+    public DbSet<Society> Societies => Set<Society>();
+    public DbSet<Flat> Flats => Set<Flat>();
+    public DbSet<User> Users => Set<User>();
+    public DbSet<Visit> Visits => Set<Visit>();
+
+    protected override void OnModelCreating(ModelBuilder b)
+    {
+        b.Entity<Flat>().HasIndex(f => new { f.SocietyId, f.Number }).IsUnique();
+        b.Entity<User>().HasIndex(u => u.Phone).IsUnique();
+
+        b.Entity<Visit>().Property(v => v.Status).HasConversion<string>().HasMaxLength(20);
+        b.Entity<Visit>().HasIndex(v => new { v.SocietyId, v.FlatId });
+        // A visit can never point at a flat of another society.
+        b.Entity<Visit>().HasOne<Society>().WithMany().HasForeignKey(v => v.SocietyId);
+        b.Entity<Visit>().HasOne(v => v.Flat).WithMany().HasForeignKey(v => v.FlatId);
+
+        b.Entity<User>().HasOne(u => u.Flat).WithMany().HasForeignKey(u => u.FlatId);
+    }
+
+    // Sample accounts for development only. Runs once, when the database is empty.
+    public static async Task SeedDemoDataAsync(AppDb db)
+    {
+        if (await db.Societies.AnyAsync()) return;
+
+        var hasher = new PasswordHasher<string>();
+        var s1 = new Society { Name = "Green Park Society" };
+        var s2 = new Society { Name = "Other Society" };
+        var a101 = new Flat { Society = s1, Number = "A-101" };
+        var a102 = new Flat { Society = s1, Number = "A-102" };
+        var b201 = new Flat { Society = s2, Number = "B-201" };
+        db.Flats.AddRange(a101, a102, b201);
+
+        User Make(Society s, string name, string phone, string role, Flat? flat) => new()
+        {
+            Society = s, Name = name, Phone = phone, Role = role, Flat = flat,
+            PasswordHash = hasher.HashPassword(phone, "Demo@123")
+        };
+
+        db.Users.AddRange(
+            Make(s1, "Ravi (Resident A-101)", "9000000001", Roles.Resident, a101),
+            Make(s1, "Meena (Resident A-102)", "9000000002", Roles.Resident, a102),
+            Make(s1, "Suresh (Guard)", "9000000003", Roles.Guard, null),
+            Make(s1, "Anita (Admin)", "9000000004", Roles.Admin, null),
+            Make(s2, "Other society guard", "9000000005", Roles.Guard, null));
+
+        await db.SaveChangesAsync();
+    }
+}
