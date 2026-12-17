@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: societyconnect
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      ASPNETCORE_ENVIRONMENT: Development   # creates tables and demo accounts
+      ConnectionStrings__Default: Host=localhost;Port=5432;Database=societyconnect;Username=postgres;Password=ci_password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build
+        run: dotnet build backend/SocietyConnect.Api --configuration Release
+      - name: Start API
+        run: |
+          dotnet run --project backend/SocietyConnect.Api --no-build --configuration Release > api.log 2>&1 &
+          for i in $(seq 60); do curl -s localhost:5000 >/dev/null && exit 0; sleep 1; done
+          cat api.log; exit 1
+      - name: Smoke tests
+        run: python3 tests/smoke_test.py http://localhost:5000
+      - name: Show API log if tests failed
+        if: failure()
+        run: cat api.log
+
+  mobile:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build apk --debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: societyconnect-debug-apk
+          path: mobile/build/app/outputs/flutter-apk/app-debug.apk
