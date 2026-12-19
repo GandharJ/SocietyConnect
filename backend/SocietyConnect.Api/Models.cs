@@ -15,6 +15,16 @@ public class Society
     public string Name { get; set; } = "";
 }
 
+public class Notice
+{
+    public int Id { get; set; }
+    public int SocietyId { get; set; }
+    public Society? Society { get; set; }
+    public string Title { get; set; } = "";
+    public string Body { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 public class Flat
 {
     public int Id { get; set; }
@@ -57,6 +67,7 @@ public class Visit
 }
 
 public record LoginRequest(string? Phone, string? Password);
+public record NewNotice(string? Title, string? Body);
 public record NewFlat(string? Number);
 public record NewResident(string? Name, string? Phone, int FlatId, string? Password);
 public record ChangePassword(string? CurrentPassword, string? NewPassword);
@@ -68,3 +79,4 @@ public record VisitView(int Id, string Name, string Phone, string Purpose, Visit
 
 public record FlatView(int Id, string Number, int Residents);
 public record ResidentView(int Id, string Name, string Phone, string Flat, bool IsActive);
+public record NoticeView(int Id, string Title, string Body, DateTimeOffset CreatedAt);

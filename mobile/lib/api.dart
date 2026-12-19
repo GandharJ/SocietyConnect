@@ -84,6 +84,14 @@ class Api {
   Future<void> setResidentActive(int id, bool active) =>
       _send('POST', '/admin/residents/$id/${active ? 'activate' : 'deactivate'}');
 
+  // ---- Notices ----
+  Future<List<dynamic>> notices() async => await _send('GET', '/notices');
+
+  Future<void> addNotice(String title, String body) =>
+      _send('POST', '/admin/notices', {'title': title, 'body': body});
+
+  Future<void> deleteNotice(int id) => _send('DELETE', '/admin/notices/$id');
+
   Future<List<dynamic>> visitors() async => await _send('GET', '/visitors');
 
   Future<List<dynamic>> flats() async => await _send('GET', '/flats');

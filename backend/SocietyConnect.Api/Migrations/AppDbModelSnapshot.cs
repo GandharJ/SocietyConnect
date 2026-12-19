@@ -45,6 +45,35 @@ namespace SocietyConnect.Api.Migrations
                     b.ToTable("Flats");
                 });
 
+            modelBuilder.Entity("SocietyConnect.Api.Notice", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Body")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("SocietyId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SocietyId", "CreatedAt");
+
+                    b.ToTable("Notices");
+                });
+
             modelBuilder.Entity("SocietyConnect.Api.Society", b =>
                 {
                     b.Property<int>("Id")
@@ -163,6 +192,17 @@ namespace SocietyConnect.Api.Migrations
                 });
 
             modelBuilder.Entity("SocietyConnect.Api.Flat", b =>
+                {
+                    b.HasOne("SocietyConnect.Api.Society", "Society")
+                        .WithMany()
+                        .HasForeignKey("SocietyId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Society");
+                });
+
+            modelBuilder.Entity("SocietyConnect.Api.Notice", b =>
                 {
                     b.HasOne("SocietyConnect.Api.Society", "Society")
                         .WithMany()

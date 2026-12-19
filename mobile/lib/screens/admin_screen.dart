@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import 'add_resident_screen.dart';
 import 'home_screen.dart';
+import 'notices_screen.dart';
 
 /// Admin home: a Flats tab and a Residents tab.
 class AdminScreen extends StatelessWidget {
@@ -14,7 +15,7 @@ class AdminScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         appBar: AppBar(
           title: Text(name),
@@ -32,11 +33,15 @@ class AdminScreen extends StatelessWidget {
             ),
           ],
           bottom: const TabBar(
-            tabs: [Tab(text: 'Flats'), Tab(text: 'Residents')],
+            tabs: [Tab(text: 'Flats'), Tab(text: 'Residents'), Tab(text: 'Notices')],
           ),
         ),
         body: TabBarView(
-          children: [_FlatsTab(api: api), _ResidentsTab(api: api)],
+          children: [
+            _FlatsTab(api: api),
+            _ResidentsTab(api: api),
+            NoticesView(api: api, canEdit: true),
+          ],
         ),
       ),
     );
@@ -86,28 +91,10 @@ class _FlatsTabState extends State<_FlatsTab> {
   }
 
   Future<void> _add() async {
-    final controller = TextEditingController();
     final number = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Add flat'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLength: 20,
-          decoration: const InputDecoration(labelText: 'Flat number, e.g. A-103'),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, controller.text),
-              child: const Text('Add')),
-        ],
-      ),
+      builder: (_) => const _FlatDialog(),
     );
-    controller.dispose();
     if (number == null || number.trim().isEmpty) return;
 
     try {
@@ -258,6 +245,46 @@ class _ResidentsTabState extends State<_ResidentsTab> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// The "Add flat" pop-up. It owns its text box and disposes it only after
+/// the pop-up has fully closed.
+class _FlatDialog extends StatefulWidget {
+  const _FlatDialog();
+
+  @override
+  State<_FlatDialog> createState() => _FlatDialogState();
+}
+
+class _FlatDialogState extends State<_FlatDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Add flat'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: 20,
+        decoration: const InputDecoration(labelText: 'Flat number, e.g. A-103'),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel')),
+        FilledButton(
+            onPressed: () => Navigator.pop(context, _controller.text),
+            child: const Text('Add')),
+      ],
     );
   }
 }

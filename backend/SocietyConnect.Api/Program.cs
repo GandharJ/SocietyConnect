@@ -285,4 +285,37 @@ void MapActive(string action, bool active) =>
 MapActive("deactivate", false);
 MapActive("activate", true);
 
+// ---- Notices: everyone in a society can read them, only the admin can post or delete ----
+api.MapGet("/notices", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    return await db.Notices.AsNoTracking()
+        .Where(n => n.SocietyId == me.SocietyId)
+        .OrderByDescending(n => n.CreatedAt)
+        .Take(50)
+        .Select(n => new NoticeView(n.Id, n.Title, n.Body, n.CreatedAt))
+        .ToListAsync();
+});
+
+admin.MapPost("/notices", async (NewNotice req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var title = req.Title?.Trim() ?? "";
+    var body = req.Body?.Trim() ?? "";
+    if (title.Length is 0 or > 100 || body.Length is 0 or > 1000)
+        return Results.BadRequest(new { error = "Enter a title (max 100 characters) and a message (max 1000)." });
+
+    var notice = new Notice { SocietyId = me.SocietyId, Title = title, Body = body, CreatedAt = DateTimeOffset.UtcNow };
+    db.Notices.Add(notice);
+    await db.SaveChangesAsync();
+    return Results.Created($"/notices/{notice.Id}", new NoticeView(notice.Id, notice.Title, notice.Body, notice.CreatedAt));
+});
+
+admin.MapDelete("/notices/{id:int}", async (int id, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var deleted = await db.Notices.Where(n => n.Id == id && n.SocietyId == me.SocietyId).ExecuteDeleteAsync();
+    return deleted == 0 ? Results.NotFound() : Results.NoContent();
+});
+
 app.Run();

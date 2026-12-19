@@ -110,6 +110,32 @@ check("deactivated resident cannot log in", login("9111111100", "Better@1234")[0
 check("admin reactivates resident", call("POST", f"/admin/residents/{rid}/activate", admin)[0], 204)
 check("reactivated resident can log in", login("9111111100", "Better@1234")[0], 200)
 
+# ---- Notices ----
+def titles(token):
+    return [n["title"] for n in call("GET", "/notices", token)[1]]
+
+check("notices need a token", call("GET", "/notices")[0], 401)
+check("resident sees the welcome notice", "Welcome to SocietyConnect" in titles(resident), True)
+check("resident cannot post notice", call("POST", "/admin/notices", resident, {"title": "x", "body": "y"})[0], 403)
+check("guard cannot post notice", call("POST", "/admin/notices", guard, {"title": "x", "body": "y"})[0], 403)
+check("blank title refused", call("POST", "/admin/notices", admin, {"title": " ", "body": "y"})[0], 400)
+check("blank message refused", call("POST", "/admin/notices", admin, {"title": "x", "body": ""})[0], 400)
+check("too long title refused", call("POST", "/admin/notices", admin, {"title": "x" * 101, "body": "y"})[0], 400)
+check("too long message refused", call("POST", "/admin/notices", admin, {"title": "x", "body": "y" * 1001})[0], 400)
+status, notice = call("POST", "/admin/notices", admin, {"title": "Water off", "body": "10 am to 12 pm"})
+check("admin posts notice", status, 201)
+check("resident sees notice", "Water off" in titles(resident), True)
+check("guard sees notice", "Water off" in titles(guard), True)
+check("other society's guard does not", "Water off" in titles(outsider), False)
+check("other society's admin does not", "Water off" in titles(outsider_admin), False)
+check("newest notice is first", titles(resident)[0], "Water off")
+nid = notice["id"]
+check("other society cannot delete notice", call("DELETE", f"/admin/notices/{nid}", outsider_admin)[0], 404)
+check("resident cannot delete notice", call("DELETE", f"/admin/notices/{nid}", resident)[0], 403)
+check("admin deletes notice", call("DELETE", f"/admin/notices/{nid}", admin)[0], 204)
+check("deleted notice is gone", "Water off" in titles(resident), False)
+check("deleting again gives not found", call("DELETE", f"/admin/notices/{nid}", admin)[0], 404)
+
 codes = []
 for _ in range(45):
     codes.append(login("9000000001", "nope")[0])

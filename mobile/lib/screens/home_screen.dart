@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import 'new_visitor_screen.dart';
+import 'notices_screen.dart';
 
 /// The visitor list. The buttons shown depend on the user's role.
 class HomeScreen extends StatefulWidget {
@@ -85,7 +86,22 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(widget.name)),
+      appBar: AppBar(
+        title: Text(widget.name),
+        actions: [
+          // The admin reaches notices from the admin screen instead.
+          if (widget.role != 'Admin')
+            IconButton(
+              tooltip: 'Notices',
+              icon: const Icon(Icons.campaign_outlined),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => NoticesScreen(api: widget.api)),
+              ),
+            ),
+        ],
+      ),
       floatingActionButton: widget.role == 'Guard'
           ? FloatingActionButton.extended(
               icon: const Icon(Icons.person_add),

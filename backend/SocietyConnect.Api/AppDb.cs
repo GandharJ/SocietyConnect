@@ -9,6 +9,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<Flat> Flats => Set<Flat>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Visit> Visits => Set<Visit>();
+    public DbSet<Notice> Notices => Set<Notice>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -20,6 +21,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         // A visit can never point at a flat of another society.
         b.Entity<Visit>().HasOne<Society>().WithMany().HasForeignKey(v => v.SocietyId);
         b.Entity<Visit>().HasOne(v => v.Flat).WithMany().HasForeignKey(v => v.FlatId);
+
+        b.Entity<Notice>().HasIndex(n => new { n.SocietyId, n.CreatedAt });
 
         b.Entity<User>().HasOne(u => u.Flat).WithMany().HasForeignKey(u => u.FlatId);
     }
@@ -50,6 +53,12 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             Make(s1, "Anita (Admin)", "9000000004", Roles.Admin, null),
             Make(s2, "Other society guard", "9000000005", Roles.Guard, null),
             Make(s2, "Other society admin", "9000000006", Roles.Admin, null));
+
+        db.Notices.Add(new Notice
+        {
+            Society = s1, Title = "Welcome to SocietyConnect",
+            Body = "Notices from the committee will appear here.", CreatedAt = DateTimeOffset.UtcNow
+        });
 
         await db.SaveChangesAsync();
     }
