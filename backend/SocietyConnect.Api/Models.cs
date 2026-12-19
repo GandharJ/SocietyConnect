@@ -34,6 +34,10 @@ public class User
     public int? FlatId { get; set; }
     public Flat? Flat { get; set; }
     public string PasswordHash { get; set; } = "";
+    // A deactivated user (for example a resident who moved out) can no longer log in.
+    public bool IsActive { get; set; } = true;
+    // True for accounts created by an admin with a temporary password.
+    public bool MustChangePassword { get; set; }
 }
 
 public class Visit
@@ -53,8 +57,14 @@ public class Visit
 }
 
 public record LoginRequest(string? Phone, string? Password);
+public record NewFlat(string? Number);
+public record NewResident(string? Name, string? Phone, int FlatId, string? Password);
+public record ChangePassword(string? CurrentPassword, string? NewPassword);
 public record NewVisit(int FlatId, string? Name, string? Phone, string? Purpose);
 
 // What the app receives for each visitor.
 public record VisitView(int Id, string Name, string Phone, string Purpose, VisitStatus Status,
     DateTimeOffset RequestedAt, DateTimeOffset? CheckedInAt, DateTimeOffset? CheckedOutAt, string Flat);
+
+public record FlatView(int Id, string Number, int Residents);
+public record ResidentView(int Id, string Name, string Phone, string Flat, bool IsActive);

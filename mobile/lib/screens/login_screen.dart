@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import 'admin_screen.dart';
+import 'change_password_screen.dart';
 import 'home_screen.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -33,11 +35,22 @@ class _LoginScreenState extends State<LoginScreen> {
       final me = await api.login(_phone.text.trim(), _password.text);
       if (!mounted) return;
       _password.clear();
+
+      if (me['mustChangePassword'] == true) {
+        final changed = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+              builder: (_) => ChangePasswordScreen(api: api)),
+        );
+        if (changed != true || !mounted) return;
+      }
+
       await Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (_) =>
-              HomeScreen(api: api, name: me['name'], role: me['role']),
+          builder: (_) => me['role'] == 'Admin'
+              ? AdminScreen(api: api, name: me['name'])
+              : HomeScreen(api: api, name: me['name'], role: me['role']),
         ),
       );
     } on ApiException catch (e) {

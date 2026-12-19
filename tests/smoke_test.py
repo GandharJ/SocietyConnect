@@ -27,7 +27,7 @@ def login(phone, password="Demo@123"):
     status, body = call("POST", "/auth/login", body={"phone": phone, "password": password})
     return status, (body or {}).get("accessToken")
 
-resident, other_flat, guard, admin, outsider = [login(f"900000000{i}")[1] for i in range(1, 6)]
+resident, other_flat, guard, admin, outsider, outsider_admin = [login(f"900000000{i}")[1] for i in range(1, 7)]
 check("all demo users can log in", all([resident, other_flat, guard, admin, outsider]), True)
 check("wrong password refused", login("9000000001", "nope")[0], 401)
 check("no token refused", call("GET", "/visitors")[0], 401)
@@ -52,8 +52,72 @@ check("cannot reject after approval", call("POST", path + "/reject", resident)[0
 check("guard checks in", call("POST", path + "/checkin", guard)[1]["status"], "CheckedIn")
 check("guard checks out", call("POST", path + "/checkout", guard)[1]["status"], "CheckedOut")
 check("admin sees history", len(call("GET", "/visitors", admin)[1]), 1)
-codes = [login("9000000001", "nope")[0] for _ in range(6)]
+
+# ---- Admin: flats ----
+check("resident cannot use admin API", call("GET", "/admin/flats", resident)[0], 403)
+check("guard cannot add flat", call("POST", "/admin/flats", guard, {"number": "Z-1"})[0], 403)
+check("admin API needs a token", call("GET", "/admin/flats")[0], 401)
+status, flat = call("POST", "/admin/flats", admin, {"number": "A-103"})
+check("admin adds flat", status, 201)
+check("duplicate flat refused (any letter case)", call("POST", "/admin/flats", admin, {"number": "a-103"})[0], 409)
+check("blank flat refused", call("POST", "/admin/flats", admin, {"number": "  "})[0], 400)
+check("other society cannot see the new flat",
+      "A-103" in [f["number"] for f in call("GET", "/admin/flats", outsider_admin)[1]], False)
+check("same flat number allowed in another society",
+      call("POST", "/admin/flats", outsider_admin, {"number": "A-103"})[0], 201)
+
+# ---- Admin: residents ----
+new = {"name": "New Resident", "phone": "9111111100", "flatId": flat["id"], "password": "Temp@1234"}
+check("bad phone refused", call("POST", "/admin/residents", admin, {**new, "phone": "123"})[0], 400)
+check("short password refused", call("POST", "/admin/residents", admin, {**new, "password": "short"})[0], 400)
+check("blank name refused", call("POST", "/admin/residents", admin, {**new, "name": " "})[0], 400)
+check("other society's flat refused", call("POST", "/admin/residents", admin, {**new, "flatId": 3})[0], 400)
+check("guard cannot add resident", call("POST", "/admin/residents", guard, new)[0], 403)
+status, created = call("POST", "/admin/residents", admin, new)
+check("admin adds resident", status, 201)
+check("duplicate phone refused", call("POST", "/admin/residents", admin, new)[0], 409)
+check("existing demo phone refused", call("POST", "/admin/residents", admin, {**new, "phone": "9000000001"})[0], 409)
+check("admin sees the resident",
+      "New Resident" in [r["name"] for r in call("GET", "/admin/residents", admin)[1]], True)
+check("other society's admin does not",
+      "New Resident" in [r["name"] for r in call("GET", "/admin/residents", outsider_admin)[1]], False)
+check("flat shows one resident",
+      [f["residents"] for f in call("GET", "/admin/flats", admin)[1] if f["number"] == "A-103"], [1])
+
+# ---- Temporary password ----
+status, newbie = login("9111111100", "Temp@1234")
+check("new resident can log in", status, 200)
+check("must change password", call("GET", "/me", newbie)[1]["mustChangePassword"], True)
+check("wrong current password refused",
+      call("POST", "/me/password", newbie, {"currentPassword": "nope", "newPassword": "Better@1234"})[0], 400)
+check("short new password refused",
+      call("POST", "/me/password", newbie, {"currentPassword": "Temp@1234", "newPassword": "short"})[0], 400)
+check("password changed",
+      call("POST", "/me/password", newbie, {"currentPassword": "Temp@1234", "newPassword": "Better@1234"})[0], 204)
+check("no longer must change password", call("GET", "/me", newbie)[1]["mustChangePassword"], False)
+check("old password stops working", login("9111111100", "Temp@1234")[0], 401)
+status, newbie = login("9111111100", "Better@1234")
+check("new password works", status, 200)
+
+# ---- Deactivate and reactivate ----
+rid = created["id"]
+check("other society cannot deactivate", call("POST", f"/admin/residents/{rid}/deactivate", outsider_admin)[0], 404)
+check("guard cannot deactivate", call("POST", f"/admin/residents/{rid}/deactivate", guard)[0], 403)
+check("cannot deactivate a guard", call("POST", "/admin/residents/3/deactivate", admin)[0], 404)
+check("admin deactivates resident", call("POST", f"/admin/residents/{rid}/deactivate", admin)[0], 204)
+check("deactivated resident is locked out at once", call("GET", "/visitors", newbie)[0], 401)
+check("deactivated resident cannot log in", login("9111111100", "Better@1234")[0], 401)
+check("admin reactivates resident", call("POST", f"/admin/residents/{rid}/activate", admin)[0], 204)
+check("reactivated resident can log in", login("9111111100", "Better@1234")[0], 200)
+
+codes = []
+for _ in range(45):
+    codes.append(login("9000000001", "nope")[0])
+    if codes[-1] == 429:
+        break
 check("repeated logins are rate limited", 429 in codes, True)
+if 429 not in codes:
+    print("  status codes seen:", codes)
 
 print(f"\n{failures} failure(s)")
 sys.exit(1 if failures else 0)

@@ -48,7 +48,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
             Make(s1, "Meena (Resident A-102)", "9000000002", Roles.Resident, a102),
             Make(s1, "Suresh (Guard)", "9000000003", Roles.Guard, null),
             Make(s1, "Anita (Admin)", "9000000004", Roles.Admin, null),
-            Make(s2, "Other society guard", "9000000005", Roles.Guard, null));
+            Make(s2, "Other society guard", "9000000005", Roles.Guard, null),
+            Make(s2, "Other society admin", "9000000006", Roles.Admin, null));
 
         await db.SaveChangesAsync();
     }

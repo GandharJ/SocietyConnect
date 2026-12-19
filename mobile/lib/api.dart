@@ -59,6 +59,31 @@ class Api {
     return await _send('GET', '/me');
   }
 
+  Future<void> changePassword(String current, String next) => _send(
+      'POST', '/me/password',
+      {'currentPassword': current, 'newPassword': next});
+
+  // ---- Admin ----
+  Future<List<dynamic>> adminFlats() async => await _send('GET', '/admin/flats');
+
+  Future<void> addFlat(String number) =>
+      _send('POST', '/admin/flats', {'number': number});
+
+  Future<List<dynamic>> residents() async =>
+      await _send('GET', '/admin/residents');
+
+  Future<void> addResident(
+          String name, String phone, int flatId, String password) =>
+      _send('POST', '/admin/residents', {
+        'name': name,
+        'phone': phone,
+        'flatId': flatId,
+        'password': password
+      });
+
+  Future<void> setResidentActive(int id, bool active) =>
+      _send('POST', '/admin/residents/$id/${active ? 'activate' : 'deactivate'}');
+
   Future<List<dynamic>> visitors() async => await _send('GET', '/visitors');
 
   Future<List<dynamic>> flats() async => await _send('GET', '/flats');

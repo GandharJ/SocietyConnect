@@ -20,13 +20,13 @@ builder.Services.AddAuthorization();
 builder.Services.ConfigureHttpJsonOptions(o =>
     o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
-// Slows down password guessing: 10 login attempts per minute from one address.
+// Slows down password guessing: 20 login attempts per minute from one address.
 builder.Services.AddRateLimiter(o =>
 {
     o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
     o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
@@ -47,7 +47,7 @@ app.UseAuthorization();
 app.MapPost("/auth/login", async (LoginRequest req, AppDb db) =>
 {
     var user = await db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Phone == req.Phone);
-    if (user is null || new PasswordHasher<string>()
+    if (user is null || !user.IsActive || new PasswordHasher<string>()
             .VerifyHashedPassword(user.Phone, user.PasswordHash, req.Password ?? "") == PasswordVerificationResult.Failed)
         return Results.Unauthorized();
 
@@ -61,6 +61,17 @@ app.MapPost("/auth/login", async (LoginRequest req, AppDb db) =>
 }).RequireRateLimiting("login");
 
 var api = app.MapGroup("").RequireAuthorization();
+
+// A deactivated user is locked out immediately, even if their login token is still valid.
+api.AddEndpointFilter(async (ctx, next) =>
+{
+    var http = ctx.HttpContext;
+    var db = http.RequestServices.GetRequiredService<AppDb>();
+    var id = int.Parse(http.User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var active = await db.Users.AsNoTracking().Where(u => u.Id == id).Select(u => (bool?)u.IsActive).SingleOrDefaultAsync();
+    if (active != true) return Results.Unauthorized();
+    return await next(ctx);
+});
 
 // The signed-in user is always looked up on the server. The app never tells us
 // which society or flat it belongs to, so one society cannot read another's data.
@@ -83,7 +94,28 @@ static IQueryable<VisitView> Shape(IQueryable<Visit> visits) => visits.Select(v 
 api.MapGet("/me", async (ClaimsPrincipal p, AppDb db) =>
 {
     var me = await Me(p, db);
-    return new { me.Name, me.Role };
+    return new { me.Name, me.Role, me.MustChangePassword };
+});
+
+api.MapPost("/me/password", async (ChangePassword req, ClaimsPrincipal p, AppDb db) =>
+{
+    var id = int.Parse(p.FindFirstValue(ClaimTypes.NameIdentifier)!);
+    var user = await db.Users.SingleAsync(u => u.Id == id);
+    var hasher = new PasswordHasher<string>();
+    var current = req.CurrentPassword ?? "";
+    var next = req.NewPassword ?? "";
+
+    if (hasher.VerifyHashedPassword(user.Phone, user.PasswordHash, current) == PasswordVerificationResult.Failed)
+        return Results.BadRequest(new { error = "Current password is wrong." });
+    if (next.Length is < 8 or > 100)
+        return Results.BadRequest(new { error = "New password must be 8 to 100 characters." });
+    if (next == current)
+        return Results.BadRequest(new { error = "Choose a different password." });
+
+    user.PasswordHash = hasher.HashPassword(user.Phone, next);
+    user.MustChangePassword = false;
+    await db.SaveChangesAsync();
+    return Results.NoContent();
 });
 
 api.MapGet("/flats", async (ClaimsPrincipal p, AppDb db) =>
@@ -163,5 +195,94 @@ MapAction("approve", Roles.Resident, VisitStatus.Pending, VisitStatus.Approved);
 MapAction("reject", Roles.Resident, VisitStatus.Pending, VisitStatus.Rejected);
 MapAction("checkin", Roles.Guard, VisitStatus.Approved, VisitStatus.CheckedIn);
 MapAction("checkout", Roles.Guard, VisitStatus.CheckedIn, VisitStatus.CheckedOut);
+
+// ---- Admin: flats and residents (always limited to the admin's own society) ----
+var admin = api.MapGroup("/admin").RequireAuthorization(r => r.RequireRole(Roles.Admin));
+
+admin.MapGet("/flats", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    return await db.Flats.AsNoTracking()
+        .Where(f => f.SocietyId == me.SocietyId)
+        .OrderBy(f => f.Number)
+        .Select(f => new FlatView(f.Id, f.Number,
+            db.Users.Count(u => u.FlatId == f.Id && u.Role == Roles.Resident && u.IsActive)))
+        .ToListAsync();
+});
+
+admin.MapPost("/flats", async (NewFlat req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var number = req.Number?.Trim() ?? "";
+    if (number.Length is 0 or > 20)
+        return Results.BadRequest(new { error = "Enter a flat number (max 20 characters)." });
+
+    var lower = number.ToLower();
+    if (await db.Flats.AnyAsync(f => f.SocietyId == me.SocietyId && f.Number.ToLower() == lower))
+        return Results.Conflict(new { error = "That flat already exists." });
+
+    var flat = new Flat { SocietyId = me.SocietyId, Number = number };
+    db.Flats.Add(flat);
+    try { await db.SaveChangesAsync(); }
+    catch (DbUpdateException) { return Results.Conflict(new { error = "That flat already exists." }); }
+
+    return Results.Created($"/admin/flats/{flat.Id}", new FlatView(flat.Id, flat.Number, 0));
+});
+
+admin.MapGet("/residents", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    return await db.Users.AsNoTracking()
+        .Where(u => u.SocietyId == me.SocietyId && u.Role == Roles.Resident)
+        .OrderBy(u => u.Name)
+        .Select(u => new ResidentView(u.Id, u.Name, u.Phone, u.Flat == null ? "" : u.Flat.Number, u.IsActive))
+        .ToListAsync();
+});
+
+admin.MapPost("/residents", async (NewResident req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var name = req.Name?.Trim() ?? "";
+    var phone = req.Phone?.Trim() ?? "";
+    var password = req.Password ?? "";
+
+    if (name.Length is 0 or > 80)
+        return Results.BadRequest(new { error = "Enter the resident's name (max 80 characters)." });
+    if (phone.Length != 10 || !phone.All(char.IsAsciiDigit))
+        return Results.BadRequest(new { error = "Phone number must be exactly 10 digits." });
+    if (password.Length is < 8 or > 100)
+        return Results.BadRequest(new { error = "Temporary password must be 8 to 100 characters." });
+    if (!await db.Flats.AnyAsync(f => f.Id == req.FlatId && f.SocietyId == me.SocietyId))
+        return Results.BadRequest(new { error = "Unknown flat." });
+    if (await db.Users.AnyAsync(u => u.Phone == phone))
+        return Results.Conflict(new { error = "That phone number is already registered." });
+
+    var user = new User
+    {
+        SocietyId = me.SocietyId, FlatId = req.FlatId, Name = name, Phone = phone,
+        Role = Roles.Resident, MustChangePassword = true,
+        PasswordHash = new PasswordHasher<string>().HashPassword(phone, password)
+    };
+    db.Users.Add(user);
+    try { await db.SaveChangesAsync(); }
+    catch (DbUpdateException) { return Results.Conflict(new { error = "That phone number is already registered." }); }
+
+    var flatNumber = await db.Flats.AsNoTracking().Where(f => f.Id == req.FlatId).Select(f => f.Number).SingleAsync();
+    return Results.Created($"/admin/residents/{user.Id}", new ResidentView(user.Id, user.Name, user.Phone, flatNumber, true));
+});
+
+// Only residents of the admin's own society can be switched on or off here.
+void MapActive(string action, bool active) =>
+    admin.MapPost($"/residents/{{id:int}}/{action}", async (int id, ClaimsPrincipal p, AppDb db) =>
+    {
+        var me = await Me(p, db);
+        var changed = await db.Users
+            .Where(u => u.Id == id && u.SocietyId == me.SocietyId && u.Role == Roles.Resident)
+            .ExecuteUpdateAsync(s => s.SetProperty(u => u.IsActive, active));
+        return changed == 0 ? Results.NotFound() : Results.NoContent();
+    });
+
+MapActive("deactivate", false);
+MapActive("activate", true);
 
 app.Run();
