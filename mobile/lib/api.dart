@@ -92,6 +92,22 @@ class Api {
 
   Future<void> deleteNotice(int id) => _send('DELETE', '/admin/notices/$id');
 
+  // ---- Complaints ----
+  Future<List<dynamic>> complaints() async => await _send('GET', '/complaints');
+
+  Future<Map<String, dynamic>> complaint(int id) async =>
+      await _send('GET', '/complaints/$id');
+
+  Future<void> addComplaint(String category, String title, String description) =>
+      _send('POST', '/complaints',
+          {'category': category, 'title': title, 'description': description});
+
+  Future<void> addComment(int id, String text) =>
+      _send('POST', '/complaints/$id/comments', {'text': text});
+
+  Future<void> setComplaintStatus(int id, String status) =>
+      _send('POST', '/admin/complaints/$id/status', {'status': status});
+
   Future<List<dynamic>> visitors() async => await _send('GET', '/visitors');
 
   Future<List<dynamic>> flats() async => await _send('GET', '/flats');

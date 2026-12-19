@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import 'add_resident_screen.dart';
+import 'complaints_screen.dart';
 import 'home_screen.dart';
 import 'notices_screen.dart';
 
@@ -15,7 +16,7 @@ class AdminScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         appBar: AppBar(
           title: Text(name),
@@ -33,7 +34,9 @@ class AdminScreen extends StatelessWidget {
             ),
           ],
           bottom: const TabBar(
-            tabs: [Tab(text: 'Flats'), Tab(text: 'Residents'), Tab(text: 'Notices')],
+            isScrollable: true,
+            tabs: [Tab(text: 'Flats'), Tab(text: 'Residents'), Tab(text: 'Notices'),
+              Tab(text: 'Complaints')],
           ),
         ),
         body: TabBarView(
@@ -41,6 +44,7 @@ class AdminScreen extends StatelessWidget {
             _FlatsTab(api: api),
             _ResidentsTab(api: api),
             NoticesView(api: api, canEdit: true),
+            ComplaintsView(api: api, isAdmin: true),
           ],
         ),
       ),

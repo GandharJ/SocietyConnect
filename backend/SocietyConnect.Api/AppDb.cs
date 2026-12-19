@@ -10,6 +10,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<User> Users => Set<User>();
     public DbSet<Visit> Visits => Set<Visit>();
     public DbSet<Notice> Notices => Set<Notice>();
+    public DbSet<Complaint> Complaints => Set<Complaint>();
+    public DbSet<ComplaintComment> ComplaintComments => Set<ComplaintComment>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -23,6 +25,17 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Visit>().HasOne(v => v.Flat).WithMany().HasForeignKey(v => v.FlatId);
 
         b.Entity<Notice>().HasIndex(n => new { n.SocietyId, n.CreatedAt });
+
+        b.Entity<Complaint>().Property(c => c.Category).HasConversion<string>().HasMaxLength(20);
+        b.Entity<Complaint>().Property(c => c.Status).HasConversion<string>().HasMaxLength(20);
+        b.Entity<Complaint>().HasIndex(c => new { c.SocietyId, c.CreatedAt });
+        b.Entity<Complaint>().HasIndex(c => c.ResidentId);
+        b.Entity<Complaint>().HasOne<Society>().WithMany().HasForeignKey(c => c.SocietyId);
+        b.Entity<Complaint>().HasOne(c => c.Resident).WithMany().HasForeignKey(c => c.ResidentId);
+        b.Entity<Complaint>().HasOne(c => c.Flat).WithMany().HasForeignKey(c => c.FlatId);
+        b.Entity<ComplaintComment>().HasIndex(m => m.ComplaintId);
+        b.Entity<ComplaintComment>().HasOne<Complaint>().WithMany().HasForeignKey(m => m.ComplaintId);
+        b.Entity<ComplaintComment>().HasOne(m => m.User).WithMany().HasForeignKey(m => m.UserId);
 
         b.Entity<User>().HasOne(u => u.Flat).WithMany().HasForeignKey(u => u.FlatId);
     }

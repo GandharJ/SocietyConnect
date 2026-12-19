@@ -136,6 +136,52 @@ check("admin deletes notice", call("DELETE", f"/admin/notices/{nid}", admin)[0],
 check("deleted notice is gone", "Water off" in titles(resident), False)
 check("deleting again gives not found", call("DELETE", f"/admin/notices/{nid}", admin)[0], 404)
 
+# ---- Complaints ----
+issue = {"category": "Lift", "title": "Lift stuck", "description": "Lift B is stuck on floor 2"}
+def complaint_titles(token):
+    return [c["title"] for c in call("GET", "/complaints", token)[1]]
+
+check("complaints need a token", call("GET", "/complaints")[0], 401)
+check("guard cannot raise complaint", call("POST", "/complaints", guard, issue)[0], 403)
+check("guard cannot list complaints", call("GET", "/complaints", guard)[0], 403)
+check("admin cannot raise complaint", call("POST", "/complaints", admin, issue)[0], 403)
+check("unknown category refused", call("POST", "/complaints", resident, {**issue, "category": "Pizza"})[0], 400)
+check("numeric category refused", call("POST", "/complaints", resident, {**issue, "category": "7"})[0], 400)
+check("blank title refused", call("POST", "/complaints", resident, {**issue, "title": " "})[0], 400)
+check("too long title refused", call("POST", "/complaints", resident, {**issue, "title": "x" * 101})[0], 400)
+check("blank description refused", call("POST", "/complaints", resident, {**issue, "description": ""})[0], 400)
+status, raised = call("POST", "/complaints", resident, issue)
+check("resident raises complaint", status, 201)
+check("new complaint is Open", raised["status"], "Open")
+cid = raised["id"]
+check("resident sees own complaint", "Lift stuck" in complaint_titles(resident), True)
+check("admin sees complaint", "Lift stuck" in complaint_titles(admin), True)
+check("neighbour does not see complaint", "Lift stuck" in complaint_titles(other_flat), False)
+check("other society's admin does not see complaint", "Lift stuck" in complaint_titles(outsider_admin), False)
+check("owner opens complaint", call("GET", f"/complaints/{cid}", resident)[0], 200)
+check("admin opens complaint", call("GET", f"/complaints/{cid}", admin)[0], 200)
+check("neighbour cannot open complaint", call("GET", f"/complaints/{cid}", other_flat)[0], 404)
+check("other society cannot open complaint", call("GET", f"/complaints/{cid}", outsider_admin)[0], 404)
+
+check("neighbour cannot comment", call("POST", f"/complaints/{cid}/comments", other_flat, {"text": "hi"})[0], 404)
+check("other society cannot comment", call("POST", f"/complaints/{cid}/comments", outsider_admin, {"text": "hi"})[0], 404)
+check("blank comment refused", call("POST", f"/complaints/{cid}/comments", resident, {"text": " "})[0], 400)
+check("resident comments", call("POST", f"/complaints/{cid}/comments", resident, {"text": "Please hurry"})[0], 201)
+check("admin comments", call("POST", f"/complaints/{cid}/comments", admin, {"text": "Technician called"})[0], 201)
+detail = call("GET", f"/complaints/{cid}", resident)[1]
+check("comments in order with roles", [c["role"] for c in detail["comments"]], ["Resident", "Admin"])
+check("list shows comment count",
+      [c["comments"] for c in call("GET", "/complaints", admin)[1] if c["id"] == cid], [2])
+
+check("resident cannot change status", call("POST", f"/admin/complaints/{cid}/status", resident, {"status": "Resolved"})[0], 403)
+check("guard cannot change status", call("POST", f"/admin/complaints/{cid}/status", guard, {"status": "Resolved"})[0], 403)
+check("other society cannot change status", call("POST", f"/admin/complaints/{cid}/status", outsider_admin, {"status": "Resolved"})[0], 404)
+check("unknown status refused", call("POST", f"/admin/complaints/{cid}/status", admin, {"status": "Done"})[0], 400)
+check("admin sets InProgress", call("POST", f"/admin/complaints/{cid}/status", admin, {"status": "InProgress"})[0], 204)
+check("status is InProgress", call("GET", f"/complaints/{cid}", resident)[1]["complaint"]["status"], "InProgress")
+check("admin sets Resolved", call("POST", f"/admin/complaints/{cid}/status", admin, {"status": "Resolved"})[0], 204)
+check("status is Resolved", call("GET", f"/complaints/{cid}", resident)[1]["complaint"]["status"], "Resolved")
+
 codes = []
 for _ in range(45):
     codes.append(login("9000000001", "nope")[0])

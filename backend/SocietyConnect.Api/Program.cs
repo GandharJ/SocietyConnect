@@ -318,4 +318,92 @@ admin.MapDelete("/notices/{id:int}", async (int id, ClaimsPrincipal p, AppDb db)
     return deleted == 0 ? Results.NotFound() : Results.NoContent();
 });
 
+// ---- Complaints: private to the resident who raised it and the admin of that society ----
+static IQueryable<Complaint> VisibleComplaints(AppDb db, User me)
+{
+    var query = db.Complaints.Where(c => c.SocietyId == me.SocietyId);
+    return me.Role == Roles.Admin ? query : query.Where(c => c.ResidentId == me.Id);
+}
+
+static IQueryable<ComplaintView> ShapeComplaints(AppDb db, IQueryable<Complaint> complaints) =>
+    complaints.Select(c => new ComplaintView(c.Id, c.Category, c.Title, c.Description, c.Status,
+        c.CreatedAt, c.UpdatedAt, c.Flat!.Number, c.Resident!.Name,
+        db.ComplaintComments.Count(m => m.ComplaintId == c.Id)));
+
+api.MapPost("/complaints", async (NewComplaint req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var title = req.Title?.Trim() ?? "";
+    var description = req.Description?.Trim() ?? "";
+    if (!Enum.TryParse<ComplaintCategory>(req.Category, true, out var category) || !Enum.IsDefined(category))
+        return Results.BadRequest(new { error = "Choose a category." });
+    if (title.Length is 0 or > 100 || description.Length is 0 or > 1000)
+        return Results.BadRequest(new { error = "Enter a title (max 100 characters) and a description (max 1000)." });
+    if (me.FlatId is null)
+        return Results.BadRequest(new { error = "Your account has no flat." });
+
+    var now = DateTimeOffset.UtcNow;
+    var complaint = new Complaint
+    {
+        SocietyId = me.SocietyId, ResidentId = me.Id, FlatId = me.FlatId.Value,
+        Category = category, Title = title, Description = description,
+        Status = ComplaintStatus.Open, CreatedAt = now, UpdatedAt = now
+    };
+    db.Complaints.Add(complaint);
+    await db.SaveChangesAsync();
+
+    var created = await ShapeComplaints(db, db.Complaints.AsNoTracking().Where(c => c.Id == complaint.Id)).SingleAsync();
+    return Results.Created($"/complaints/{complaint.Id}", created);
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident));
+
+api.MapGet("/complaints", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    return await ShapeComplaints(db, VisibleComplaints(db, me).AsNoTracking()
+        .OrderByDescending(c => c.CreatedAt).Take(100)).ToListAsync();
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident, Roles.Admin));
+
+api.MapGet("/complaints/{id:int}", async (int id, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var complaint = await ShapeComplaints(db, VisibleComplaints(db, me).AsNoTracking().Where(c => c.Id == id))
+        .SingleOrDefaultAsync();
+    if (complaint is null) return Results.NotFound();
+
+    var comments = await db.ComplaintComments.AsNoTracking()
+        .Where(m => m.ComplaintId == id)
+        .OrderBy(m => m.CreatedAt).ThenBy(m => m.Id)
+        .Select(m => new CommentView(m.Id, m.User!.Name, m.User.Role, m.Text, m.CreatedAt))
+        .ToListAsync();
+    return Results.Ok(new ComplaintDetail(complaint, comments));
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident, Roles.Admin));
+
+api.MapPost("/complaints/{id:int}/comments", async (int id, NewComment req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var text = req.Text?.Trim() ?? "";
+    if (text.Length is 0 or > 500)
+        return Results.BadRequest(new { error = "Enter a comment (max 500 characters)." });
+    if (!await VisibleComplaints(db, me).AnyAsync(c => c.Id == id))
+        return Results.NotFound();
+
+    var comment = new ComplaintComment { ComplaintId = id, UserId = me.Id, Text = text, CreatedAt = DateTimeOffset.UtcNow };
+    db.ComplaintComments.Add(comment);
+    await db.SaveChangesAsync();
+    return Results.Created($"/complaints/{id}", new CommentView(comment.Id, me.Name, me.Role, comment.Text, comment.CreatedAt));
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident, Roles.Admin));
+
+admin.MapPost("/complaints/{id:int}/status", async (int id, SetStatus req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    if (!Enum.TryParse<ComplaintStatus>(req.Status, true, out var status) || !Enum.IsDefined(status))
+        return Results.BadRequest(new { error = "Choose Open, InProgress or Resolved." });
+
+    var now = DateTimeOffset.UtcNow;
+    var changed = await db.Complaints
+        .Where(c => c.Id == id && c.SocietyId == me.SocietyId)
+        .ExecuteUpdateAsync(s => s.SetProperty(c => c.Status, status).SetProperty(c => c.UpdatedAt, now));
+    return changed == 0 ? Results.NotFound() : Results.NoContent();
+});
+
 app.Run();
