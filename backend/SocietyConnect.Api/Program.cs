@@ -406,4 +406,128 @@ admin.MapPost("/complaints/{id:int}/status", async (int id, SetStatus req, Claim
     return changed == 0 ? Results.NotFound() : Results.NoContent();
 });
 
+// ---- Maintenance bills ----
+admin.MapGet("/billing/settings", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var amount = await db.Societies.AsNoTracking().Where(s => s.Id == me.SocietyId).Select(s => s.MaintenanceAmount).SingleAsync();
+    return new { amount, fineRatePercent = Billing.FineRate * 100, fineAfterMonths = Billing.FineAfterMonths };
+});
+
+admin.MapPut("/billing/settings", async (SetAmount req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    if (req.Amount is not > 0 or > 1_000_000)
+        return Results.BadRequest(new { error = "Enter an amount above 0 and up to 1,000,000." });
+    var amount = Math.Round(req.Amount.Value, 2);
+    await db.Societies.Where(s => s.Id == me.SocietyId).ExecuteUpdateAsync(s => s.SetProperty(x => x.MaintenanceAmount, amount));
+    return Results.NoContent();
+});
+
+// Creates the month's bill for every flat that does not have one yet. Safe to repeat.
+admin.MapPost("/bills/generate", async (GenerateBills req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    if (req.Year is < 2020 or > 2100 || req.Month is < 1 or > 12)
+        return Results.BadRequest(new { error = "Choose a valid month." });
+    if (new DateOnly(req.Year, req.Month, 1) > new DateOnly(today.Year, today.Month, 1).AddMonths(1))
+        return Results.BadRequest(new { error = "You can only create bills up to next month." });
+
+    var amount = await db.Societies.AsNoTracking().Where(s => s.Id == me.SocietyId).Select(s => s.MaintenanceAmount).SingleAsync();
+    if (amount <= 0)
+        return Results.BadRequest(new { error = "Set the monthly amount first." });
+
+    var flatIds = await db.Flats.Where(f => f.SocietyId == me.SocietyId).Select(f => f.Id).ToListAsync();
+    var have = await db.Bills.Where(b => b.SocietyId == me.SocietyId && b.Year == req.Year && b.Month == req.Month)
+        .Select(b => b.FlatId).ToListAsync();
+    var missing = flatIds.Except(have).ToList();
+
+    var due = Billing.DueDate(req.Year, req.Month);
+    foreach (var flatId in missing)
+        db.Bills.Add(new Bill { SocietyId = me.SocietyId, FlatId = flatId, Year = req.Year, Month = req.Month, Amount = amount, DueDate = due });
+    try { await db.SaveChangesAsync(); }
+    catch (DbUpdateException) { return Results.Conflict(new { error = "Bills were created at the same time. Try again." }); }
+
+    return Results.Ok(new { created = missing.Count, skipped = have.Count });
+});
+
+admin.MapGet("/bills", async (int? year, int? month, bool? unpaid, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    var query = db.Bills.AsNoTracking().Where(b => b.SocietyId == me.SocietyId);
+    if (year is not null) query = query.Where(b => b.Year == year);
+    if (month is not null) query = query.Where(b => b.Month == month);
+    if (unpaid == true) query = query.Where(b => b.PaidOn == null);
+
+    var rows = await query
+        .OrderByDescending(b => b.Year).ThenByDescending(b => b.Month).ThenBy(b => b.Flat!.Number)
+        .Take(500)
+        .Select(b => new { Bill = b, Flat = b.Flat!.Number })
+        .ToListAsync();
+    return rows.Select(r => Billing.View(r.Bill, r.Flat, today)).ToList();
+});
+
+admin.MapPost("/bills/{id:int}/pay", async (int id, PayBill req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    if (!Enum.TryParse<PaymentMethod>(req.Method, true, out var method) || !Enum.IsDefined(method))
+        return Results.BadRequest(new { error = "Choose Cash, Upi, Cheque or Other." });
+    var paidOn = req.PaidOn ?? today;
+    if (paidOn > today)
+        return Results.BadRequest(new { error = "The payment date cannot be in the future." });
+
+    var bill = await db.Bills.AsNoTracking().FirstOrDefaultAsync(b => b.Id == id && b.SocietyId == me.SocietyId);
+    if (bill is null) return Results.NotFound();
+    if (bill.PaidOn is not null) return Results.Conflict(new { error = "This bill is already paid." });
+    if (paidOn < new DateOnly(bill.Year, bill.Month, 1))
+        return Results.BadRequest(new { error = "The payment date is before the bill month." });
+
+    var fine = Billing.Fine(bill.Amount, bill.DueDate, paidOn);
+    var amount = bill.Amount;
+    // Only succeeds if the bill is still unpaid and its amount did not change meanwhile.
+    var changed = await db.Bills.Where(b => b.Id == id && b.PaidOn == null && b.Amount == amount)
+        .ExecuteUpdateAsync(s => s
+            .SetProperty(b => b.PaidOn, (DateOnly?)paidOn)
+            .SetProperty(b => b.Method, (PaymentMethod?)method)
+            .SetProperty(b => b.FineAmount, fine));
+    if (changed == 0) return Results.Conflict(new { error = "The bill changed. Refresh and try again." });
+
+    var row = await db.Bills.AsNoTracking().Where(b => b.Id == id).Select(b => new { Bill = b, Flat = b.Flat!.Number }).SingleAsync();
+    return Results.Ok(Billing.View(row.Bill, row.Flat, today));
+});
+
+// Change the amount of one unpaid bill (for example a smaller flat).
+admin.MapPost("/bills/{id:int}/amount", async (int id, SetAmount req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    if (req.Amount is not > 0 or > 1_000_000)
+        return Results.BadRequest(new { error = "Enter an amount above 0 and up to 1,000,000." });
+    var amount = Math.Round(req.Amount.Value, 2);
+
+    var changed = await db.Bills.Where(b => b.Id == id && b.SocietyId == me.SocietyId && b.PaidOn == null)
+        .ExecuteUpdateAsync(s => s.SetProperty(b => b.Amount, amount));
+    if (changed > 0) return Results.NoContent();
+
+    return await db.Bills.AnyAsync(b => b.Id == id && b.SocietyId == me.SocietyId)
+        ? Results.Conflict(new { error = "A paid bill cannot be changed." })
+        : Results.NotFound();
+});
+
+// A resident sees only the bills of their own flat.
+api.MapGet("/bills", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    var rows = await db.Bills.AsNoTracking()
+        .Where(b => b.SocietyId == me.SocietyId && b.FlatId == me.FlatId)
+        .OrderByDescending(b => b.Year).ThenByDescending(b => b.Month)
+        .Take(36)
+        .Select(b => new { Bill = b, Flat = b.Flat!.Number })
+        .ToListAsync();
+    return rows.Select(r => Billing.View(r.Bill, r.Flat, today)).ToList();
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident));
+
 app.Run();

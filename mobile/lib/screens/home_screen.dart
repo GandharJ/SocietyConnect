@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../api.dart';
+import 'bills_screen.dart';
 import 'complaints_screen.dart';
 import 'new_visitor_screen.dart';
 import 'notices_screen.dart';
@@ -90,6 +91,16 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: Text(widget.name),
         actions: [
+          if (widget.role == 'Resident')
+            IconButton(
+              tooltip: 'Maintenance bills',
+              icon: const Icon(Icons.receipt_long_outlined),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => BillsScreen(api: widget.api)),
+              ),
+            ),
           if (widget.role == 'Resident')
             IconButton(
               tooltip: 'Complaints',

@@ -108,6 +108,29 @@ class Api {
   Future<void> setComplaintStatus(int id, String status) =>
       _send('POST', '/admin/complaints/$id/status', {'status': status});
 
+  // ---- Maintenance bills ----
+  Future<List<dynamic>> myBills() async => await _send('GET', '/bills');
+
+  Future<Map<String, dynamic>> billingSettings() async =>
+      await _send('GET', '/admin/billing/settings');
+
+  Future<void> setMonthlyAmount(num amount) =>
+      _send('PUT', '/admin/billing/settings', {'amount': amount});
+
+  Future<Map<String, dynamic>> generateBills(int year, int month) async =>
+      await _send('POST', '/admin/bills/generate', {'year': year, 'month': month});
+
+  Future<List<dynamic>> adminBills(int year, int month, bool unpaidOnly) async =>
+      await _send('GET',
+          '/admin/bills?year=$year&month=$month${unpaidOnly ? '&unpaid=true' : ''}');
+
+  /// paidOn is yyyy-MM-dd, or null for today.
+  Future<void> payBill(int id, String method, String? paidOn) => _send(
+      'POST', '/admin/bills/$id/pay', {'method': method, 'paidOn': paidOn});
+
+  Future<void> setBillAmount(int id, num amount) =>
+      _send('POST', '/admin/bills/$id/amount', {'amount': amount});
+
   Future<List<dynamic>> visitors() async => await _send('GET', '/visitors');
 
   Future<List<dynamic>> flats() async => await _send('GET', '/flats');

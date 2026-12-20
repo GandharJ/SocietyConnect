@@ -1,5 +1,6 @@
 """End-to-end check of the API. Start the API with a fresh data file first."""
-import json, sys, urllib.request, urllib.error
+import calendar, json, sys, urllib.request, urllib.error
+from datetime import datetime, timedelta, timezone
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:5000"
 failures = 0
@@ -181,6 +182,111 @@ check("admin sets InProgress", call("POST", f"/admin/complaints/{cid}/status", a
 check("status is InProgress", call("GET", f"/complaints/{cid}", resident)[1]["complaint"]["status"], "InProgress")
 check("admin sets Resolved", call("POST", f"/admin/complaints/{cid}/status", admin, {"status": "Resolved"})[0], 204)
 check("status is Resolved", call("GET", f"/complaints/{cid}", resident)[1]["complaint"]["status"], "Resolved")
+
+# ---- Maintenance bills ----
+today = (datetime.now(timezone.utc) + timedelta(hours=5.5)).date()
+
+def months_ago(n):
+    index = today.year * 12 + (today.month - 1) - n
+    return index // 12, index % 12 + 1
+
+def last_day(year, month):
+    return f"{year}-{month:02d}-{calendar.monthrange(year, month)[1]}"
+
+def bills_of(token, year, month):
+    return call("GET", f"/admin/bills?year={year}&month={month}", token)[1]
+
+check("bills need a token", call("GET", "/bills")[0], 401)
+check("guard cannot see resident bills", call("GET", "/bills", guard)[0], 403)
+check("admin cannot use resident bills", call("GET", "/bills", admin)[0], 403)
+check("resident cannot use admin bills", call("GET", "/admin/bills", resident)[0], 403)
+
+status, settings = call("GET", "/admin/billing/settings", admin)
+check("admin sees monthly amount", (status, settings["amount"]), (200, 2500))
+check("fine rule is 12 percent after 2 months", (settings["fineRatePercent"], settings["fineAfterMonths"]), (12, 2))
+check("other society has its own amount", call("GET", "/admin/billing/settings", outsider_admin)[1]["amount"], 2000)
+check("zero amount refused", call("PUT", "/admin/billing/settings", admin, {"amount": 0})[0], 400)
+check("negative amount refused", call("PUT", "/admin/billing/settings", admin, {"amount": -5})[0], 400)
+check("resident cannot set amount", call("PUT", "/admin/billing/settings", resident, {"amount": 100})[0], 403)
+
+flat_count = len(call("GET", "/admin/flats", admin)[1])
+other_flat_count = len(call("GET", "/admin/flats", outsider_admin)[1])
+old_y, old_m = months_ago(4)      # more than 2 months late, so fined
+mid_y, mid_m = months_ago(1)      # late, but not yet fined
+cur_y, cur_m = months_ago(0)      # not due yet
+check("resident cannot generate bills", call("POST", "/admin/bills/generate", resident, {"year": cur_y, "month": cur_m})[0], 403)
+check("invalid month refused", call("POST", "/admin/bills/generate", admin, {"year": 2026, "month": 13})[0], 400)
+check("year too early refused", call("POST", "/admin/bills/generate", admin, {"year": 1999, "month": 1})[0], 400)
+fy, fm = months_ago(-2)
+check("two months ahead refused", call("POST", "/admin/bills/generate", admin, {"year": fy, "month": fm})[0], 400)
+
+status, made = call("POST", "/admin/bills/generate", admin, {"year": old_y, "month": old_m})
+check("bills generated for every flat", (status, made["created"]), (200, flat_count))
+status, again = call("POST", "/admin/bills/generate", admin, {"year": old_y, "month": old_m})
+check("generating twice creates no duplicates", (status, again["created"], again["skipped"]), (200, 0, flat_count))
+call("POST", "/admin/bills/generate", admin, {"year": mid_y, "month": mid_m})
+call("POST", "/admin/bills/generate", admin, {"year": cur_y, "month": cur_m})
+check("other society's bills are separate",
+      call("POST", "/admin/bills/generate", outsider_admin, {"year": old_y, "month": old_m})[1]["created"], other_flat_count)
+check("other society's admin sees only own bills", len(bills_of(outsider_admin, old_y, old_m)), other_flat_count)
+
+old_bill = bills_of(admin, old_y, old_m)[0]
+mid_bill = bills_of(admin, mid_y, mid_m)[0]
+cur_bill = bills_of(admin, cur_y, cur_m)[0]
+check("old bill has 12% fine", (old_bill["amount"], old_bill["fine"], old_bill["total"], old_bill["status"]),
+      (2500, 300, 2800, "Overdue"))
+check("one month late bill has no fine yet", (mid_bill["fine"], mid_bill["status"]), (0, "Overdue"))
+check("current bill is simply due", (cur_bill["fine"], cur_bill["total"], cur_bill["status"]), (0, 2500, "Due"))
+check("due date is the last day of the month", old_bill["dueDate"], last_day(old_y, old_m))
+
+mine = call("GET", "/bills", resident)[1]
+check("resident sees only own flat", {b["flat"] for b in mine}, {"A-101"})
+check("resident sees one bill per month", len(mine), 3)
+check("resident sees the fine", [b["total"] for b in mine if b["year"] == old_y and b["month"] == old_m], [2800])
+neighbour = call("GET", "/bills", other_flat)[1]
+check("neighbour sees different bills", {b["flat"] for b in neighbour}, {"A-102"})
+check("other society's resident side sees none of ours",
+      {b["id"] for b in mine}.isdisjoint({b["id"] for b in call("GET", "/admin/bills", outsider_admin)[1]}), True)
+
+# Changing one bill's amount
+cur_id = cur_bill["id"]
+check("resident cannot change amount", call("POST", f"/admin/bills/{cur_id}/amount", resident, {"amount": 1})[0], 403)
+check("other society cannot change amount", call("POST", f"/admin/bills/{cur_id}/amount", outsider_admin, {"amount": 1800})[0], 404)
+check("zero bill amount refused", call("POST", f"/admin/bills/{cur_id}/amount", admin, {"amount": 0})[0], 400)
+check("admin changes one bill", call("POST", f"/admin/bills/{cur_id}/amount", admin, {"amount": 1800})[0], 204)
+check("bill shows new amount", [b["amount"] for b in bills_of(admin, cur_y, cur_m) if b["id"] == cur_id], [1800])
+check("new default amount leaves existing bills alone", call("PUT", "/admin/billing/settings", admin, {"amount": 2600})[0], 204)
+check("regenerating keeps existing bills", call("POST", "/admin/bills/generate", admin, {"year": cur_y, "month": cur_m})[1]["created"], 0)
+call("PUT", "/admin/billing/settings", admin, {"amount": 2500})
+
+# Paying
+old_id, mid_id = old_bill["id"], mid_bill["id"]
+check("resident cannot mark paid", call("POST", f"/admin/bills/{old_id}/pay", resident, {"method": "Cash"})[0], 403)
+check("other society cannot mark paid", call("POST", f"/admin/bills/{old_id}/pay", outsider_admin, {"method": "Cash"})[0], 404)
+check("unknown method refused", call("POST", f"/admin/bills/{old_id}/pay", admin, {"method": "Bitcoin"})[0], 400)
+tomorrow = (today + timedelta(days=1)).isoformat()
+check("future payment date refused", call("POST", f"/admin/bills/{old_id}/pay", admin, {"method": "Cash", "paidOn": tomorrow})[0], 400)
+status, paid = call("POST", f"/admin/bills/{old_id}/pay", admin, {"method": "Cash"})
+check("late payment keeps the fine", (status, paid["status"], paid["fine"], paid["total"], paid["method"]), (200, "Paid", 300, 2800, "Cash"))
+check("paying twice refused", call("POST", f"/admin/bills/{old_id}/pay", admin, {"method": "Cash"})[0], 409)
+check("paid bill amount cannot change", call("POST", f"/admin/bills/{old_id}/amount", admin, {"amount": 100})[0], 409)
+status, paid = call("POST", f"/admin/bills/{mid_id}/pay", admin, {"method": "Upi"})
+check("recent bill paid without fine", (status, paid["fine"], paid["method"]), (200, 0, "Upi"))
+check("unpaid filter hides paid bills",
+      {b["id"] for b in call("GET", "/admin/bills?unpaid=true", admin)[1]}.isdisjoint({old_id, mid_id}), True)
+
+# Paying an old bill on time (back-dated) means no fine
+very_y, very_m = months_ago(5)
+call("POST", "/admin/bills/generate", admin, {"year": very_y, "month": very_m})
+neighbour_bill = [b for b in bills_of(admin, very_y, very_m) if b["flat"] == "A-102"][0]
+status, paid = call("POST", f"/admin/bills/{neighbour_bill['id']}/pay", admin,
+                    {"method": "Cheque", "paidOn": last_day(very_y, very_m)})
+check("back-dated on-time payment has no fine", (status, paid["fine"], paid["total"]), (200, 0, 2500))
+check("before the bill month refused",
+      call("POST", f"/admin/bills/{bills_of(admin, very_y, very_m)[0]['id']}/pay", admin,
+           {"method": "Cash", "paidOn": last_day(*months_ago(7))})[0], 400)
+check("resident sees paid bill", [b["status"] for b in call("GET", "/bills", other_flat)[1]
+                                   if b["year"] == very_y and b["month"] == very_m], ["Paid"])
 
 codes = []
 for _ in range(45):

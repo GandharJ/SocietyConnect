@@ -10,6 +10,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<User> Users => Set<User>();
     public DbSet<Visit> Visits => Set<Visit>();
     public DbSet<Notice> Notices => Set<Notice>();
+    public DbSet<Bill> Bills => Set<Bill>();
     public DbSet<Complaint> Complaints => Set<Complaint>();
     public DbSet<ComplaintComment> ComplaintComments => Set<ComplaintComment>();
 
@@ -25,6 +26,16 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Visit>().HasOne(v => v.Flat).WithMany().HasForeignKey(v => v.FlatId);
 
         b.Entity<Notice>().HasIndex(n => new { n.SocietyId, n.CreatedAt });
+
+        b.Entity<Society>().Property(s => s.MaintenanceAmount).HasPrecision(10, 2);
+        b.Entity<Bill>().Property(x => x.Amount).HasPrecision(10, 2);
+        b.Entity<Bill>().Property(x => x.FineAmount).HasPrecision(10, 2);
+        b.Entity<Bill>().Property(x => x.Method).HasConversion<string>().HasMaxLength(20);
+        // One bill per flat per month.
+        b.Entity<Bill>().HasIndex(x => new { x.FlatId, x.Year, x.Month }).IsUnique();
+        b.Entity<Bill>().HasIndex(x => new { x.SocietyId, x.Year, x.Month });
+        b.Entity<Bill>().HasOne<Society>().WithMany().HasForeignKey(x => x.SocietyId);
+        b.Entity<Bill>().HasOne(x => x.Flat).WithMany().HasForeignKey(x => x.FlatId);
 
         b.Entity<Complaint>().Property(c => c.Category).HasConversion<string>().HasMaxLength(20);
         b.Entity<Complaint>().Property(c => c.Status).HasConversion<string>().HasMaxLength(20);
@@ -46,8 +57,8 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         if (await db.Societies.AnyAsync()) return;
 
         var hasher = new PasswordHasher<string>();
-        var s1 = new Society { Name = "Green Park Society" };
-        var s2 = new Society { Name = "Other Society" };
+        var s1 = new Society { Name = "Green Park Society", MaintenanceAmount = 2500m };
+        var s2 = new Society { Name = "Other Society", MaintenanceAmount = 2000m };
         var a101 = new Flat { Society = s1, Number = "A-101" };
         var a102 = new Flat { Society = s1, Number = "A-102" };
         var b201 = new Flat { Society = s2, Number = "B-201" };

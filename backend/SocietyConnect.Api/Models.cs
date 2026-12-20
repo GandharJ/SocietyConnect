@@ -9,12 +9,15 @@ public static class Roles
 
 public enum ComplaintCategory { Water, Electricity, Lift, Cleaning, Security, Other }
 public enum ComplaintStatus { Open, InProgress, Resolved }
+public enum PaymentMethod { Cash, Upi, Cheque, Other }
 public enum VisitStatus { Pending, Approved, Rejected, CheckedIn, CheckedOut }
 
 public class Society
 {
     public int Id { get; set; }
     public string Name { get; set; } = "";
+    // Default monthly maintenance for each flat. 0 until the admin sets it.
+    public decimal MaintenanceAmount { get; set; }
 }
 
 public class Notice
@@ -51,6 +54,22 @@ public class ComplaintComment
     public User? User { get; set; }
     public string Text { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public class Bill
+{
+    public int Id { get; set; }
+    public int SocietyId { get; set; }
+    public int FlatId { get; set; }
+    public Flat? Flat { get; set; }
+    public int Year { get; set; }
+    public int Month { get; set; }
+    public decimal Amount { get; set; }
+    public DateOnly DueDate { get; set; }
+    public DateOnly? PaidOn { get; set; }
+    public PaymentMethod? Method { get; set; }
+    // The fine that was charged when the bill was paid. Unpaid bills work it out live.
+    public decimal FineAmount { get; set; }
 }
 
 public class Flat
@@ -95,6 +114,9 @@ public class Visit
 }
 
 public record LoginRequest(string? Phone, string? Password);
+public record SetAmount(decimal? Amount);
+public record GenerateBills(int Year, int Month);
+public record PayBill(string? Method, DateOnly? PaidOn);
 public record NewComplaint(string? Category, string? Title, string? Description);
 public record NewComment(string? Text);
 public record SetStatus(string? Status);
@@ -115,3 +137,5 @@ public record ComplaintView(int Id, ComplaintCategory Category, string Title, st
     ComplaintStatus Status, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string Flat, string Resident, int Comments);
 public record CommentView(int Id, string Author, string Role, string Text, DateTimeOffset CreatedAt);
 public record ComplaintDetail(ComplaintView Complaint, List<CommentView> Comments);
+public record BillView(int Id, int Year, int Month, string Flat, decimal Amount, DateOnly DueDate,
+    decimal Fine, decimal Total, string Status, DateOnly? PaidOn, PaymentMethod? Method);
