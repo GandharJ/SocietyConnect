@@ -11,6 +11,7 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
     public DbSet<Visit> Visits => Set<Visit>();
     public DbSet<Notice> Notices => Set<Notice>();
     public DbSet<Bill> Bills => Set<Bill>();
+    public DbSet<VisitorPass> Passes => Set<VisitorPass>();
     public DbSet<Complaint> Complaints => Set<Complaint>();
     public DbSet<ComplaintComment> ComplaintComments => Set<ComplaintComment>();
 
@@ -26,6 +27,13 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
         b.Entity<Visit>().HasOne(v => v.Flat).WithMany().HasForeignKey(v => v.FlatId);
 
         b.Entity<Notice>().HasIndex(n => new { n.SocietyId, n.CreatedAt });
+
+        // A code identifies one pass within a society.
+        b.Entity<VisitorPass>().HasIndex(x => new { x.SocietyId, x.Code }).IsUnique();
+        b.Entity<VisitorPass>().HasIndex(x => x.ResidentId);
+        b.Entity<VisitorPass>().HasOne<Society>().WithMany().HasForeignKey(x => x.SocietyId);
+        b.Entity<VisitorPass>().HasOne(x => x.Resident).WithMany().HasForeignKey(x => x.ResidentId);
+        b.Entity<VisitorPass>().HasOne(x => x.Flat).WithMany().HasForeignKey(x => x.FlatId);
 
         b.Entity<Society>().Property(s => s.MaintenanceAmount).HasPrecision(10, 2);
         b.Entity<Bill>().Property(x => x.Amount).HasPrecision(10, 2);

@@ -27,6 +27,10 @@ builder.Services.AddRateLimiter(o =>
     o.AddPolicy("login", ctx => RateLimitPartition.GetFixedWindowLimiter(
         ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
+    // Slows down guessing of pass codes at the gate.
+    o.AddPolicy("code", ctx => RateLimitPartition.GetFixedWindowLimiter(
+        ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 60, Window = TimeSpan.FromMinutes(1) }));
 });
 
 var app = builder.Build();
@@ -529,5 +533,124 @@ api.MapGet("/bills", async (ClaimsPrincipal p, AppDb db) =>
         .ToListAsync();
     return rows.Select(r => Billing.View(r.Bill, r.Flat, today)).ToList();
 }).RequireAuthorization(r => r.RequireRole(Roles.Resident));
+
+// ---- Visitor passes: a resident pre-approves a guest, the guard checks the code at the gate ----
+api.MapPost("/passes", async (NewPass req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    var name = req.GuestName?.Trim() ?? "";
+    var phone = req.Phone?.Trim() ?? "";
+    var from = req.ValidFrom ?? today;
+    var to = req.ValidTo ?? from;
+    var uses = req.MaxUses ?? 1;
+
+    if (name.Length is 0 or > 80 || phone.Length > 15)
+        return Results.BadRequest(new { error = "Enter the guest's name (max 80) and phone (max 15)." });
+    if (from < today)
+        return Results.BadRequest(new { error = "The start date cannot be in the past." });
+    if (to < from)
+        return Results.BadRequest(new { error = "The end date cannot be before the start date." });
+    if (to.DayNumber - from.DayNumber > 30)
+        return Results.BadRequest(new { error = "A pass can last at most 31 days." });
+    if (uses is < 1 or > 20)
+        return Results.BadRequest(new { error = "Uses must be between 1 and 20." });
+    if (me.FlatId is null)
+        return Results.BadRequest(new { error = "Your account has no flat." });
+
+    VisitorPass? pass = null;
+    for (var attempt = 0; attempt < 10 && pass is null; attempt++)
+    {
+        var candidate = new VisitorPass
+        {
+            SocietyId = me.SocietyId, ResidentId = me.Id, FlatId = me.FlatId.Value,
+            GuestName = name, Phone = phone, Code = Passes.NewCode(),
+            ValidFrom = from, ValidTo = to, MaxUses = uses, CreatedAt = DateTimeOffset.UtcNow
+        };
+        if (await db.Passes.AnyAsync(x => x.SocietyId == me.SocietyId && x.Code == candidate.Code)) continue;
+        db.Passes.Add(candidate);
+        try { await db.SaveChangesAsync(); pass = candidate; }
+        catch (DbUpdateException) { db.Entry(candidate).State = EntityState.Detached; }
+    }
+    if (pass is null)
+        return Results.Conflict(new { error = "Could not create a code. Please try again." });
+
+    var flat = await db.Flats.AsNoTracking().Where(f => f.Id == pass.FlatId).Select(f => f.Number).SingleAsync();
+    return Results.Created($"/passes/{pass.Id}", Passes.View(pass, flat, me.Name, today));
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident));
+
+api.MapGet("/passes", async (ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    var rows = await db.Passes.AsNoTracking()
+        .Where(x => x.ResidentId == me.Id)
+        .OrderByDescending(x => x.CreatedAt)
+        .Take(50)
+        .Select(x => new { Pass = x, Flat = x.Flat!.Number, Resident = x.Resident!.Name })
+        .ToListAsync();
+    return rows.Select(r => Passes.View(r.Pass, r.Flat, r.Resident, today)).ToList();
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident));
+
+// Cancelling twice is fine. Only the resident who made the pass can cancel it.
+api.MapPost("/passes/{id:int}/cancel", async (int id, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var changed = await db.Passes.Where(x => x.Id == id && x.ResidentId == me.Id)
+        .ExecuteUpdateAsync(s => s.SetProperty(x => x.Cancelled, true));
+    return changed == 0 ? Results.NotFound() : Results.NoContent();
+}).RequireAuthorization(r => r.RequireRole(Roles.Resident));
+
+// The guard looks a code up first, to see who it is for and whether it is still valid.
+api.MapGet("/passes/lookup/{code}", async (string code, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    if (!Passes.IsCode(code))
+        return Results.BadRequest(new { error = "A code has 6 digits." });
+
+    var row = await db.Passes.AsNoTracking()
+        .Where(x => x.SocietyId == me.SocietyId && x.Code == code)
+        .Select(x => new { Pass = x, Flat = x.Flat!.Number, Resident = x.Resident!.Name })
+        .FirstOrDefaultAsync();
+    return row is null
+        ? Results.NotFound(new { error = "No pass with that code." })
+        : Results.Ok(Passes.View(row.Pass, row.Flat, row.Resident, Billing.Today()));
+}).RequireAuthorization(r => r.RequireRole(Roles.Guard)).RequireRateLimiting("code");
+
+// Checks the guest in. The use is counted and the visit recorded together, or not at all.
+api.MapPost("/passes/redeem", async (RedeemPass req, ClaimsPrincipal p, AppDb db) =>
+{
+    var me = await Me(p, db);
+    var today = Billing.Today();
+    var code = req.Code?.Trim();
+    if (!Passes.IsCode(code))
+        return Results.BadRequest(new { error = "A code has 6 digits." });
+
+    var pass = await db.Passes.AsNoTracking().FirstOrDefaultAsync(x => x.SocietyId == me.SocietyId && x.Code == code);
+    if (pass is null) return Results.NotFound(new { error = "No pass with that code." });
+
+    var status = Passes.StatusOf(pass, today);
+    if (status != "Valid") return Results.Conflict(new { error = Passes.Explain(status) });
+
+    await using var tx = await db.Database.BeginTransactionAsync();
+    var changed = await db.Passes
+        .Where(x => x.Id == pass.Id && !x.Cancelled && x.Uses < x.MaxUses && x.ValidFrom <= today && x.ValidTo >= today)
+        .ExecuteUpdateAsync(s => s.SetProperty(x => x.Uses, x => x.Uses + 1));
+    if (changed == 0) return Results.Conflict(new { error = Passes.Explain("") });
+
+    var now = DateTimeOffset.UtcNow;
+    var visit = new Visit
+    {
+        SocietyId = pass.SocietyId, FlatId = pass.FlatId, Name = pass.GuestName, Phone = pass.Phone,
+        Purpose = "Pre-approved pass", Status = VisitStatus.CheckedIn,
+        RequestedAt = now, DecidedAt = now, CheckedInAt = now
+    };
+    db.Visits.Add(visit);
+    await db.SaveChangesAsync();
+    await tx.CommitAsync();
+
+    var created = await Shape(db.Visits.AsNoTracking().Where(v => v.Id == visit.Id)).SingleAsync();
+    return Results.Created($"/visitors/{visit.Id}", created);
+}).RequireAuthorization(r => r.RequireRole(Roles.Guard)).RequireRateLimiting("code");
 
 app.Run();

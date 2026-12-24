@@ -288,6 +288,69 @@ check("before the bill month refused",
 check("resident sees paid bill", [b["status"] for b in call("GET", "/bills", other_flat)[1]
                                    if b["year"] == very_y and b["month"] == very_m], ["Paid"])
 
+# ---- Visitor passes ----
+tomorrow = (today + timedelta(days=1)).isoformat()
+yesterday = (today - timedelta(days=1)).isoformat()
+guest = {"guestName": "Courier Ravi", "phone": "9333333333"}
+
+check("passes need a token", call("GET", "/passes")[0], 401)
+check("guard cannot create pass", call("POST", "/passes", guard, guest)[0], 403)
+check("admin cannot create pass", call("POST", "/passes", admin, guest)[0], 403)
+check("guard cannot list resident passes", call("GET", "/passes", guard)[0], 403)
+check("blank guest name refused", call("POST", "/passes", resident, {**guest, "guestName": " "})[0], 400)
+check("start in the past refused", call("POST", "/passes", resident, {**guest, "validFrom": yesterday})[0], 400)
+check("end before start refused",
+      call("POST", "/passes", resident, {**guest, "validFrom": tomorrow, "validTo": today.isoformat()})[0], 400)
+too_long = (today + timedelta(days=31)).isoformat()
+check("pass longer than 31 days refused", call("POST", "/passes", resident, {**guest, "validTo": too_long})[0], 400)
+check("zero uses refused", call("POST", "/passes", resident, {**guest, "maxUses": 0})[0], 400)
+check("too many uses refused", call("POST", "/passes", resident, {**guest, "maxUses": 21})[0], 400)
+
+status, single = call("POST", "/passes", resident, guest)
+check("resident creates single-use pass", status, 201)
+check("code has 6 digits", (len(single["code"]), single["code"].isdigit()), (6, True))
+check("new pass is valid", (single["status"], single["flat"], single["uses"], single["maxUses"]), ("Valid", "A-101", 0, 1))
+code = single["code"]
+check("resident sees own pass", code in [x["code"] for x in call("GET", "/passes", resident)[1]], True)
+check("neighbour does not see it", code in [x["code"] for x in call("GET", "/passes", other_flat)[1]], False)
+
+check("resident cannot look up codes", call("GET", f"/passes/lookup/{code}", resident)[0], 403)
+check("malformed code refused", call("GET", "/passes/lookup/12", guard)[0], 400)
+check("unknown code not found", call("GET", "/passes/lookup/000000", guard)[0], 404)
+check("other society's guard cannot find it", call("GET", f"/passes/lookup/{code}", outsider)[0], 404)
+status, found = call("GET", f"/passes/lookup/{code}", guard)
+check("guard looks up pass", (status, found["guestName"], found["flat"], found["status"]), (200, "Courier Ravi", "A-101", "Valid"))
+
+check("resident cannot redeem", call("POST", "/passes/redeem", resident, {"code": code})[0], 403)
+check("other society's guard cannot redeem", call("POST", "/passes/redeem", outsider, {"code": code})[0], 404)
+check("bad code refused on redeem", call("POST", "/passes/redeem", guard, {"code": "abc"})[0], 400)
+status, entered = call("POST", "/passes/redeem", guard, {"code": code})
+check("guard checks guest in", (status, entered["status"], entered["flat"], entered["name"]), (201, "CheckedIn", "A-101", "Courier Ravi"))
+check("single-use pass cannot be used twice", call("POST", "/passes/redeem", guard, {"code": code})[0], 409)
+check("lookup shows used up", call("GET", f"/passes/lookup/{code}", guard)[1]["status"], "Used up")
+check("resident sees the guest in visitors", "Courier Ravi" in [v["name"] for v in call("GET", "/visitors", resident)[1]], True)
+check("neighbour does not", "Courier Ravi" in [v["name"] for v in call("GET", "/visitors", other_flat)[1]], False)
+check("guard checks guest out", call("POST", f"/visitors/{entered['id']}/checkout", guard)[1]["status"], "CheckedOut")
+
+status, multi = call("POST", "/passes", resident, {**guest, "guestName": "Cook", "maxUses": 2})
+check("multi-use pass created", (status, multi["maxUses"]), (201, 2))
+check("multi-use first entry", call("POST", "/passes/redeem", guard, {"code": multi["code"]})[0], 201)
+check("multi-use second entry", call("POST", "/passes/redeem", guard, {"code": multi["code"]})[0], 201)
+check("multi-use third entry refused", call("POST", "/passes/redeem", guard, {"code": multi["code"]})[0], 409)
+
+status, later = call("POST", "/passes", resident, {**guest, "guestName": "Tomorrow guest", "validFrom": tomorrow, "validTo": tomorrow})
+check("future pass created", status, 201)
+check("future pass not started", call("GET", f"/passes/lookup/{later['code']}", guard)[1]["status"], "Not started")
+check("future pass cannot be used yet", call("POST", "/passes/redeem", guard, {"code": later["code"]})[0], 409)
+
+status, doomed = call("POST", "/passes", resident, {**guest, "guestName": "Cancelled guest"})
+check("neighbour cannot cancel pass", call("POST", f"/passes/{doomed['id']}/cancel", other_flat)[0], 404)
+check("guard cannot cancel pass", call("POST", f"/passes/{doomed['id']}/cancel", guard)[0], 403)
+check("resident cancels pass", call("POST", f"/passes/{doomed['id']}/cancel", resident)[0], 204)
+check("cancelling again is fine", call("POST", f"/passes/{doomed['id']}/cancel", resident)[0], 204)
+check("lookup shows cancelled", call("GET", f"/passes/lookup/{doomed['code']}", guard)[1]["status"], "Cancelled")
+check("cancelled pass cannot be used", call("POST", "/passes/redeem", guard, {"code": doomed["code"]})[0], 409)
+
 codes = []
 for _ in range(45):
     codes.append(login("9000000001", "nope")[0])

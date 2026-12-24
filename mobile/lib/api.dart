@@ -131,6 +131,27 @@ class Api {
   Future<void> setBillAmount(int id, num amount) =>
       _send('POST', '/admin/bills/$id/amount', {'amount': amount});
 
+  // ---- Visitor passes ----
+  Future<List<dynamic>> myPasses() async => await _send('GET', '/passes');
+
+  Future<Map<String, dynamic>> createPass(String guestName, String phone,
+          String validFrom, String validTo, int maxUses) async =>
+      await _send('POST', '/passes', {
+        'guestName': guestName,
+        'phone': phone,
+        'validFrom': validFrom,
+        'validTo': validTo,
+        'maxUses': maxUses,
+      });
+
+  Future<void> cancelPass(int id) => _send('POST', '/passes/$id/cancel');
+
+  Future<Map<String, dynamic>> lookupPass(String code) async =>
+      await _send('GET', '/passes/lookup/$code');
+
+  Future<void> redeemPass(String code) =>
+      _send('POST', '/passes/redeem', {'code': code});
+
   Future<List<dynamic>> visitors() async => await _send('GET', '/visitors');
 
   Future<List<dynamic>> flats() async => await _send('GET', '/flats');

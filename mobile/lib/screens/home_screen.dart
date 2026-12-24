@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import 'bills_screen.dart';
 import 'complaints_screen.dart';
+import 'gate_pass_screen.dart';
+import 'passes_screen.dart';
 import 'new_visitor_screen.dart';
 import 'notices_screen.dart';
 
@@ -91,6 +93,29 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: Text(widget.name),
         actions: [
+          if (widget.role == 'Resident')
+            IconButton(
+              tooltip: 'Visitor passes',
+              icon: const Icon(Icons.qr_code_2),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                    builder: (_) => PassesScreen(api: widget.api)),
+              ),
+            ),
+          if (widget.role == 'Guard')
+            IconButton(
+              tooltip: 'Check a pass',
+              icon: const Icon(Icons.qr_code_scanner),
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => GatePassScreen(api: widget.api)),
+                );
+                await _load();
+              },
+            ),
           if (widget.role == 'Resident')
             IconButton(
               tooltip: 'Maintenance bills',

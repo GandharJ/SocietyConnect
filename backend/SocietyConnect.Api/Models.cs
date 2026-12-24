@@ -72,6 +72,25 @@ public class Bill
     public decimal FineAmount { get; set; }
 }
 
+public class VisitorPass
+{
+    public int Id { get; set; }
+    public int SocietyId { get; set; }
+    public int ResidentId { get; set; }
+    public User? Resident { get; set; }
+    public int FlatId { get; set; }
+    public Flat? Flat { get; set; }
+    public string GuestName { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string Code { get; set; } = "";
+    public DateOnly ValidFrom { get; set; }
+    public DateOnly ValidTo { get; set; }
+    public int MaxUses { get; set; } = 1;
+    public int Uses { get; set; }
+    public bool Cancelled { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+}
+
 public class Flat
 {
     public int Id { get; set; }
@@ -114,6 +133,8 @@ public class Visit
 }
 
 public record LoginRequest(string? Phone, string? Password);
+public record NewPass(string? GuestName, string? Phone, DateOnly? ValidFrom, DateOnly? ValidTo, int? MaxUses);
+public record RedeemPass(string? Code);
 public record SetAmount(decimal? Amount);
 public record GenerateBills(int Year, int Month);
 public record PayBill(string? Method, DateOnly? PaidOn);
@@ -139,3 +160,5 @@ public record CommentView(int Id, string Author, string Role, string Text, DateT
 public record ComplaintDetail(ComplaintView Complaint, List<CommentView> Comments);
 public record BillView(int Id, int Year, int Month, string Flat, decimal Amount, DateOnly DueDate,
     decimal Fine, decimal Total, string Status, DateOnly? PaidOn, PaymentMethod? Method);
+public record PassView(int Id, string GuestName, string Phone, string Code, DateOnly ValidFrom, DateOnly ValidTo,
+    int MaxUses, int Uses, string Status, string Flat, string Resident);
