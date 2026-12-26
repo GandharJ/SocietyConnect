@@ -1,15 +1,15 @@
+# .NET and Visual Studio
 bin/
 obj/
+.vs/
+*.user
 data.json
 data.json.tmp
+
+# Flutter
 build/
 .dart_tool/
 
-.vs/
-*.user
-bin/
-obj/
-data.json
-data.json.tmp
-build/
-.dart_tool/
+# Secrets and backups (never commit these)
+.env
+backups/

@@ -1,0 +1,46 @@
+# SocietyConnect: the API and its PostgreSQL database.
+# Usage:  cp .env.example .env   (edit it), then:  docker compose up -d --build
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: societyconnect
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in the .env file}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d societyconnect"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    # No "ports" here: the database is reachable only by the API, never from outside.
+
+  api:
+    build: .
+    image: societyconnect-api:local
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      # We run behind a reverse proxy (Caddy, Cloudflare...): trust its X-Forwarded-* headers
+      # so rate limits see the real visitor address. Never publish this port to the internet directly.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      ConnectionStrings__Default: Host=db;Port=5432;Database=societyconnect;Username=postgres;Password=${POSTGRES_PASSWORD}
+      Database__MigrateOnStartup: "true"
+      DataProtection__KeysPath: /keys
+      Bootstrap__SocietyName: ${BOOTSTRAP_SOCIETY_NAME:-}
+      Bootstrap__AdminName: ${BOOTSTRAP_ADMIN_NAME:-}
+      Bootstrap__AdminPhone: ${BOOTSTRAP_ADMIN_PHONE:-}
+      Bootstrap__AdminPassword: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    volumes:
+      - api-keys:/keys
+    ports:
+      # Reachable only from this machine. Deployment branches put a proxy in front.
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  db-data:
+  api-keys:

@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.git/
+.github/
+mobile/
+tests/
+backups/
+.env
+*.md
+**/data.json

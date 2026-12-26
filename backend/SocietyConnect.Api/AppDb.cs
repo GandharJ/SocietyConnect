@@ -94,4 +94,34 @@ public class AppDb(DbContextOptions<AppDb> options) : DbContext(options)
 
         await db.SaveChangesAsync();
     }
+
+    // Production first start: creates the first society and its admin from settings, once.
+    public static async Task BootstrapAsync(AppDb db, IConfiguration config, ILogger logger)
+    {
+        if (await db.Societies.AnyAsync()) return;
+
+        var society = config["Bootstrap:SocietyName"]?.Trim();
+        var name = config["Bootstrap:AdminName"]?.Trim();
+        var phone = config["Bootstrap:AdminPhone"]?.Trim();
+        var password = config["Bootstrap:AdminPassword"];
+
+        if (string.IsNullOrEmpty(society) || string.IsNullOrEmpty(name) ||
+            string.IsNullOrEmpty(phone) || string.IsNullOrEmpty(password))
+        {
+            logger.LogWarning("The database has no society yet. Set the Bootstrap__SocietyName, Bootstrap__AdminName, " +
+                              "Bootstrap__AdminPhone and Bootstrap__AdminPassword settings to create the first admin.");
+            return;
+        }
+        if (phone.Length != 10 || !phone.All(char.IsAsciiDigit) || password.Length < 8)
+            throw new InvalidOperationException("Bootstrap settings are invalid: the phone must be 10 digits and the password at least 8 characters.");
+
+        db.Users.Add(new User
+        {
+            Society = new Society { Name = society },
+            Name = name, Phone = phone, Role = Roles.Admin, MustChangePassword = true,
+            PasswordHash = new PasswordHasher<string>().HashPassword(phone, password)
+        });
+        await db.SaveChangesAsync();
+        logger.LogInformation("Created the first society '{Society}' and its admin. The admin must change the password at first login.", society);
+    }
 }

@@ -1,0 +1,48 @@
+name: Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_PASSWORD: ci_password_123
+      BOOTSTRAP_SOCIETY_NAME: CI Society
+      BOOTSTRAP_ADMIN_NAME: CI Admin
+      BOOTSTRAP_ADMIN_PHONE: "9000000099"
+      BOOTSTRAP_ADMIN_PASSWORD: CiPassword123
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start the stack (API + PostgreSQL)
+        run: docker compose up -d --build
+
+      - name: Wait for the health check
+        run: |
+          for i in $(seq 60); do
+            curl -fsS http://localhost:8080/health && exit 0
+            sleep 2
+          done
+          echo "Server did not become healthy"; exit 1
+
+      - name: First admin was created and can log in
+        run: |
+          curl -fsS -X POST http://localhost:8080/auth/login \
+            -H 'Content-Type: application/json' \
+            -d '{"phone":"9000000099","password":"CiPassword123"}' | grep -q accessToken
+
+      - name: Backup and verify it
+        run: |
+          scripts/backup.sh
+          scripts/verify-backup.sh "$(ls -1 backups/*.dump | head -n 1)"
+
+      - name: Show logs if something failed
+        if: failure()
+        run: docker compose logs
+
+      - name: Stop and clean up
+        if: always()
+        run: docker compose down -v

@@ -8,6 +8,12 @@ using SocietyConnect.Api;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Login tokens are encrypted with keys. In a container those keys must live on a persistent
+// volume (DataProtection__KeysPath), or every restart would log everybody out.
+var keysPath = builder.Configuration["DataProtection:KeysPath"];
+if (!string.IsNullOrEmpty(keysPath))
+    builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keysPath)).SetApplicationName("SocietyConnect");
+
 // The database password is NOT stored in the code. See POSTGRES_SETUP.md.
 var connection = builder.Configuration.GetConnectionString("Default")
     ?? throw new InvalidOperationException(
@@ -35,18 +41,28 @@ builder.Services.AddRateLimiter(o =>
 
 var app = builder.Build();
 
-if (app.Environment.IsDevelopment())
+// Startup tasks. Development: update the tables and add the demo accounts.
+// Production: update the tables only when Database__MigrateOnStartup=true, and create
+// the very first society and admin from the Bootstrap__* settings if the database is empty.
+using (var scope = app.Services.CreateScope())
 {
-    // Creates or updates the tables, then adds the sample accounts.
-    using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDb>();
-    await db.Database.MigrateAsync();
-    await AppDb.SeedDemoDataAsync(db);
+    if (app.Environment.IsDevelopment() || app.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+        await db.Database.MigrateAsync();
+
+    if (app.Environment.IsDevelopment())
+        await AppDb.SeedDemoDataAsync(db);
+    else
+        await AppDb.BootstrapAsync(db, app.Configuration, app.Logger);
 }
 
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Used by Docker, load balancers and monitoring to see that the server and database are up.
+app.MapGet("/health", async (AppDb db) =>
+    await db.Database.CanConnectAsync() ? Results.Ok(new { status = "ok" }) : Results.StatusCode(503));
 
 app.MapPost("/auth/login", async (LoginRequest req, AppDb db) =>
 {
