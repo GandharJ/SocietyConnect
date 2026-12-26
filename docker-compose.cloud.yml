@@ -1,0 +1,22 @@
+# Cloud overlay: adds Caddy, which serves HTTPS on ports 80/443 and forwards to the API.
+# Use together with the base file:
+#   docker compose -f docker-compose.yml -f docker-compose.cloud.yml up -d --build
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - api
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in the .env file, e.g. 13-232-10-20.sslip.io}
+    ports:
+      - "80:80"     # needed for the Let's Encrypt certificate check
+      - "443:443"
+    volumes:
+      - ./deploy/cloud/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data      # certificates live here: keep this volume
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:
